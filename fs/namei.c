@@ -1654,7 +1654,7 @@ static struct dentry *lookup_dcache(struct qstr *name, struct dentry *dir,
 		if (d_in_lookup(dentry))
 			d_lookup_done(dentry);
 		dput(dentry);
-		return NULL;
+        return ERR_PTR(-ENOENT);
 	}
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	return dentry;
@@ -3654,41 +3654,41 @@ static struct file *path_openat(struct nameidata *nd,
 		}
 	}
 #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
-		if (!error && old_dfd != -1 &&
-			SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(nd->path.dentry->d_inode))
-		{
-			fake_filename = susfs_open_redirect_spoof_do_sys_openat(nd->path.dentry->d_inode);
-			if (fake_filename && !IS_ERR(fake_filename)) {
-				const char *new_s = NULL;
-				terminate_walk(nd);
-				restore_nameidata();
-				set_nameidata(nd, old_dfd, fake_filename);
-				new_s = path_init(nd, flags);
+	if (!error && (opened & FILE_OPENED) && old_dfd != -1 &&
+		SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(file_inode(file)))
+	{
+		fake_filename = susfs_open_redirect_spoof_do_sys_openat(file_inode(file));
+		if (fake_filename && !IS_ERR(fake_filename)) {
+			const char *new_s = NULL;
+			terminate_walk(nd);
+			fput(file);
+			opened = 0;
+			file = get_empty_filp();
+			if (IS_ERR(file)) {
+				putname(fake_filename);
+				return file;
+			}
+			file->f_flags = op->open_flag;
+			restore_nameidata();
+			set_nameidata(nd, old_dfd, fake_filename);
+			new_s = path_init(nd, flags);
+			if (IS_ERR(new_s)) {
+				nd->name = old_name;
+				putname(fake_filename);
+				put_filp(file);
+				return ERR_CAST(new_s);
+			}
+			while (!(error = link_path_walk(new_s, nd)) &&
+				(error = do_last(nd, file, op, &opened)) > 0) {
+				nd->flags &= ~(LOOKUP_OPEN|LOOKUP_CREATE|LOOKUP_EXCL);
+				new_s = trailing_symlink(nd);
 				if (IS_ERR(new_s)) {
-					/*
-					 * path_init() drops any RCU lock it took
-					 * before failing, but leaves LOOKUP_RCU set
-					 * in nd->flags and nd->path stale, so
-					 * terminate_walk() here would unlock an
-					 * unheld lock / double-put the path. Only
-					 * undo what the hook itself changed.
-					 */
-					nd->name = old_name;
-					putname(fake_filename);
-					put_filp(file);
-					return ERR_CAST(new_s);
-				}
-				while (!(error = link_path_walk(new_s, nd)) &&
-					(error = do_last(nd, file, op, &opened)) > 0) {
-					nd->flags &= ~(LOOKUP_OPEN|LOOKUP_CREATE|LOOKUP_EXCL);
-					s = trailing_symlink(nd);
-					if (IS_ERR(s)) {
-						error = PTR_ERR(s);
-						break;
-					}
+					error = PTR_ERR(new_s);
+					break;
 				}
 			}
 		}
+	}
 #endif // #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 	terminate_walk(nd);
 out2:
