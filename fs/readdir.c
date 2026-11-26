@@ -25,6 +25,37 @@
 
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 extern __attribute__((hot)) bool susfs_is_inode_sus_path(struct inode *inode);
+
+struct susfs_readdir_check_ctx {
+	unsigned long ino;
+	bool is_sus;
+};
+
+static int susfs_readdir_check_sus_path(struct inode *inode, void *data)
+{
+	struct susfs_readdir_check_ctx *ctx = data;
+
+	if (inode->i_ino == ctx->ino &&
+	    !(READ_ONCE(inode->i_state) & (I_NEW | I_FREEING | I_WILL_FREE))) {
+		if (SUSFS_IS_INODE_SUS_PATH_FLAGGED(inode) &&
+		    susfs_is_inode_sus_path(inode))
+			ctx->is_sus = true;
+	}
+	return 0;
+}
+
+static inline bool susfs_is_ino_sus_path_nowait(struct super_block *sb, u64 ino)
+{
+	struct susfs_readdir_check_ctx ctx = {
+		.ino = (unsigned long)ino,
+		.is_sus = false,
+	};
+
+	if (!susfs_is_current_app_uid() || unlikely(!sb))
+		return false;
+	ilookup5_nowait(sb, ctx.ino, susfs_readdir_check_sus_path, &ctx);
+	return ctx.is_sus;
+}
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 
 #include <asm/uaccess.h>
@@ -126,9 +157,6 @@ static int fillonedir(struct dir_context *ctx, const char *name, int namlen,
 		container_of(ctx, struct readdir_callback, ctx);
 	struct old_linux_dirent __user * dirent;
 	unsigned long d_ino;
-#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-	struct inode *inode;
-#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 
 	if (buf->result)
 		return -EINVAL;
@@ -138,16 +166,8 @@ static int fillonedir(struct dir_context *ctx, const char *name, int namlen,
 		return -EOVERFLOW;
 	}
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
-	inode = ilookup(buf->sb, ino);
-	if (!inode) {
-		goto orig_flow;
-	}
-	if (susfs_is_inode_sus_path(inode)) {
-		iput(inode);
+	if (susfs_is_ino_sus_path_nowait(buf->sb, ino))
 		return 0;
-	}
-	iput(inode);
-orig_flow:
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	buf->result++;
 	dirent = buf->dirent;
@@ -224,9 +244,6 @@ static int filldir(struct dir_context *ctx, const char *name, int namlen,
 	unsigned long d_ino;
 	int reclen = ALIGN(offsetof(struct linux_dirent, d_name) + namlen + 2,
 		sizeof(long));
-#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-	struct inode *inode;
-#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 
 	buf->error = verify_dirent_name(name, namlen);
 	if (unlikely(buf->error))
@@ -245,16 +262,8 @@ static int filldir(struct dir_context *ctx, const char *name, int namlen,
 			goto efault;
 	}
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
-	inode = ilookup(buf->sb, ino);
-	if (!inode) {
-		goto orig_flow;
-	}
-	if (susfs_is_inode_sus_path(inode)) {
-		iput(inode);
+	if (susfs_is_ino_sus_path_nowait(buf->sb, ino))
 		return 0;
-	}
-	iput(inode);
-orig_flow:
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	dirent = buf->current_dir;
 	if (__put_user(d_ino, &dirent->d_ino))
@@ -332,9 +341,6 @@ static int filldir64(struct dir_context *ctx, const char *name, int namlen,
 		container_of(ctx, struct getdents_callback64, ctx);
 	int reclen = ALIGN(offsetof(struct linux_dirent64, d_name) + namlen + 1,
 		sizeof(u64));
-#ifdef CONFIG_KSU_SUSFS_SUS_PATH
-	struct inode *inode;
-#endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 
 	buf->error = verify_dirent_name(name, namlen);
 	if (unlikely(buf->error))
@@ -348,16 +354,8 @@ static int filldir64(struct dir_context *ctx, const char *name, int namlen,
 			goto efault;
 	}
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
-	inode = ilookup(buf->sb, ino);
-	if (!inode) {
-		goto orig_flow;
-	}
-	if (susfs_is_inode_sus_path(inode)) {
-		iput(inode);
+	if (susfs_is_ino_sus_path_nowait(buf->sb, ino))
 		return 0;
-	}
-	iput(inode);
-orig_flow:
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	dirent = buf->current_dir;
 	if (__put_user(ino, &dirent->d_ino))

@@ -158,26 +158,17 @@ static int mnt_alloc_group_id(struct mount *mnt)
 	if (susfs_is_current_ksu_domain()) {
 		if (!ida_pre_get(&mnt_group_ida, GFP_KERNEL))
 			return -ENOMEM;
-		res = ida_get_new_above(&mnt_group_ida,
-					DEFAULT_KSU_MNT_GROUP_ID,
-					&mnt->mnt_group_id);
-		goto bypass_orig_flow;
+		return ida_get_new_above(&mnt_group_ida,
+					 DEFAULT_KSU_MNT_GROUP_ID,
+					 &mnt->mnt_group_id);
 	}
-
-	if (!ida_pre_get(&mnt_group_ida, GFP_KERNEL))
-		return -ENOMEM;
-	res = ida_get_new_above(&mnt_group_ida,
-				mnt_group_start,
-				&mnt->mnt_group_id);
-bypass_orig_flow:
-#else
-	if (!ida_pre_get(&mnt_group_ida, GFP_KERNEL))
-		return -ENOMEM;
-
-	res = ida_get_new_above(&mnt_group_ida,
-				mnt_group_start,
-				&mnt->mnt_group_id);
 #endif
+	if (!ida_pre_get(&mnt_group_ida, GFP_KERNEL))
+		return -ENOMEM;
+
+	res = ida_get_new_above(&mnt_group_ida,
+				mnt_group_start,
+				&mnt->mnt_group_id);
 	if (!res)
 		mnt_group_start = mnt->mnt_group_id + 1;
 
@@ -298,11 +289,17 @@ static struct mount *susfs_alloc_non_unshare_ksu_vfsmnt(const char *name)
 	int res;
 
 	if (mnt) {
-		res = ida_simple_get(&mnt_id_ida, DEFAULT_KSU_MNT_ID, 0, GFP_KERNEL);
+retry:
+		if (!ida_pre_get(&mnt_id_ida, GFP_KERNEL))
+			goto out_free_cache;
+		spin_lock(&mnt_id_lock);
+		res = ida_get_new_above(&mnt_id_ida, DEFAULT_KSU_MNT_ID,
+					&mnt->mnt_id);
+		spin_unlock(&mnt_id_lock);
+		if (res == -EAGAIN)
+			goto retry;
 		if (res < 0)
 			goto out_free_cache;
-
-		mnt->mnt_id = res;
 
 		if (name) {
 			mnt->mnt_devname = kstrdup_const(name,
@@ -1270,6 +1267,7 @@ bypass_orig_flow:
 
 
 #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
+	mnt->mnt.mnt_flags &= ~VFSMOUNT_MNT_FLAGS_KSU_UNSHARED_MNT;
 	if (unlikely(is_mnt_ksu_unshared))
 		mnt->mnt.mnt_flags |= VFSMOUNT_MNT_FLAGS_KSU_UNSHARED_MNT;
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_MOUNT
@@ -3800,12 +3798,13 @@ struct vfsmount *susfs_get_non_sus_vfsmnt_from_vfsmnt(struct vfsmount *vfsmnt) {
 
 	lock_mount_hash();
 	for (; mnt && mnt->mnt_parent && mnt != mnt->mnt_parent && mnt->mnt_id >= DEFAULT_KSU_MNT_ID; mnt = mnt->mnt_parent) { }
-	mntget(&mnt->mnt);
-	if (!mnt->mnt.mnt_root || IS_ERR(mnt->mnt.mnt_root)) {
-		mntput(&mnt->mnt);
+	if (!mnt || !mnt->mnt.mnt_root || IS_ERR(mnt->mnt.mnt_root)) {
+		mntget(vfsmnt);
+		dget(vfsmnt->mnt_root);
 		unlock_mount_hash();
 		return vfsmnt;
 	}
+	mntget(&mnt->mnt);
 	dget(mnt->mnt.mnt_root);
 	unlock_mount_hash();
 	return &mnt->mnt;

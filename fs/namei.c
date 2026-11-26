@@ -1727,13 +1727,16 @@ static int lookup_fast(struct nameidata *nd,
 		bool negative;
 		dentry = __d_lookup_rcu(parent, &nd->last, &seq);
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
-		if (is_nd_state_lookup_last_and_open_last && dentry && !IS_ERR(dentry) && dentry->d_inode &&
-			susfs_is_inode_sus_path(dentry->d_inode))
-		{
-			if (d_in_lookup(dentry))
-				d_lookup_done(dentry);
-			// no dput() here, __d_lookup_rcu() does not take the dentry->d_lockref.count
-			dentry = NULL;
+		if (is_nd_state_lookup_last_and_open_last && dentry && !IS_ERR(dentry)) {
+			struct inode *sus_inode = READ_ONCE(dentry->d_inode);
+
+			if (SUSFS_IS_INODE_SUS_PATH_FLAGGED(sus_inode) &&
+			    susfs_is_inode_sus_path(sus_inode)) {
+				if (d_in_lookup(dentry))
+					d_lookup_done(dentry);
+				// no dput() here, __d_lookup_rcu() does not take the dentry->d_lockref.count
+				dentry = NULL;
+			}
 		}
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 		if (!dentry)
@@ -1783,13 +1786,16 @@ unlazy:
 	} else {
 		dentry = __d_lookup(parent, &nd->last);
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
-		if (is_nd_state_lookup_last_and_open_last && dentry && !IS_ERR(dentry) && dentry->d_inode &&
-			susfs_is_inode_sus_path(dentry->d_inode))
-		{
-			if (d_in_lookup(dentry))
-				d_lookup_done(dentry);
-			dput(dentry);
-			dentry = NULL;
+		if (is_nd_state_lookup_last_and_open_last && dentry && !IS_ERR(dentry)) {
+			struct inode *sus_inode = READ_ONCE(dentry->d_inode);
+
+			if (SUSFS_IS_INODE_SUS_PATH_FLAGGED(sus_inode) &&
+			    susfs_is_inode_sus_path(sus_inode)) {
+				if (d_in_lookup(dentry))
+					d_lookup_done(dentry);
+				dput(dentry);
+				dentry = NULL;
+			}
 		}
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	}
@@ -2183,9 +2189,10 @@ OK:
 
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 		{
-			struct dentry *dentry = nd->path.dentry;
+			struct inode *sus_inode = nd->inode;
 
-			if (dentry->d_inode && susfs_is_inode_sus_path(dentry->d_inode)) {
+			if (SUSFS_IS_INODE_SUS_PATH_FLAGGED(sus_inode) &&
+			    susfs_is_inode_sus_path(sus_inode)) {
 				// - No need to dput() here
 				// - return -ENOENT here since it is walking the sub path of sus path
 				return -ENOENT;
@@ -4936,7 +4943,7 @@ int generic_readlink(struct dentry *dentry, char __user *buffer, int buflen)
 #ifdef CONFIG_KSU_SUSFS_OPEN_REDIRECT
 	if (SUSFS_IS_INODE_OPEN_REDIRECT(inode)) {
 		res = susfs_open_redirect_spoof_vfs_readlink(inode, buffer, buflen);
-		if (!res) {
+		if (res != -ENOENT) {
 			if (inode->i_op->put_link)
 				inode->i_op->put_link(inode, cookie);
 			return res;
