@@ -23,6 +23,8 @@ kconfig() {
 
     echo "--- 正在使用 scripts/config 注入配置 ---"
 
+    scripts/config --file .config -e NOMOUNT
+
     # 3. 强制关闭导致 4.4 链接器报错的 32位 VDSO
     scripts/config --file .config -d COMPAT_VDSO
     scripts/config --file .config -d VDSO32
