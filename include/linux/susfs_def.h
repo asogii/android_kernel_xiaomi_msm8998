@@ -7,6 +7,7 @@
 #include <linux/string.h>
 #include <linux/version.h> // We need check kernel version.
 #include <linux/cred.h>
+#include <linux/magic.h>
 
 #if LINUX_VERSION_CODE < KERNEL_VERSION(4, 7, 0)
 #define d_in_lookup(dentry) (0)
@@ -213,17 +214,44 @@ static inline void susfs_clear_current_proc_no_su(void) {
 	clear_thread_flag(TIF_PROC_NO_SU);
 }
 
-#define SUSFS_IS_INODE_SUS_MAP(inode) \
-		inode && inode->i_mapping && \
-		unlikely(test_bit(AS_FLAGS_SUS_MAP, &inode->i_mapping->flags)) && \
-		susfs_is_current_proc_umounted_app()
+#if IS_ENABLED(CONFIG_SDCARD_FS) && defined(SDCARDFS_SUPER_MAGIC)
+#define SUSFS_IS_INODE_SUS_PATH_FLAGGED(_inode) ({ \
+	struct inode *__sus_inode = (_inode); \
+	struct address_space *__sus_mapping = __sus_inode ? READ_ONCE(__sus_inode->i_mapping) : NULL; \
+	(__sus_mapping && \
+	 (unlikely(test_bit(AS_FLAGS_SUS_PATH, &__sus_mapping->flags)) || \
+	  unlikely(__sus_inode->i_sb && __sus_inode->i_sb->s_magic == SDCARDFS_SUPER_MAGIC))); \
+})
+#elif IS_ENABLED(CONFIG_SDCARD_FS)
+#define SUSFS_IS_INODE_SUS_PATH_FLAGGED(_inode) ({ \
+	struct inode *__sus_inode = (_inode); \
+	(__sus_inode && READ_ONCE(__sus_inode->i_mapping)); \
+})
+#else
+#define SUSFS_IS_INODE_SUS_PATH_FLAGGED(_inode) ({ \
+	struct inode *__sus_inode = (_inode); \
+	struct address_space *__sus_mapping = __sus_inode ? READ_ONCE(__sus_inode->i_mapping) : NULL; \
+	(__sus_mapping && unlikely(test_bit(AS_FLAGS_SUS_PATH, &__sus_mapping->flags))); \
+})
+#endif
 
-#define SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(inode) \
-		inode && inode->i_mapping && \
-		unlikely(test_bit(AS_FLAGS_OPEN_REDIRECT, &inode->i_mapping->flags))
+#define SUSFS_IS_INODE_SUS_MAP(_inode) ({ \
+	struct inode *__sus_inode = (_inode); \
+	struct address_space *__sus_mapping = __sus_inode ? READ_ONCE(__sus_inode->i_mapping) : NULL; \
+	(__sus_mapping && unlikely(test_bit(AS_FLAGS_SUS_MAP, &__sus_mapping->flags)) && \
+	 susfs_is_current_proc_umounted_app()); \
+})
 
-#define SUSFS_IS_INODE_OPEN_REDIRECT(inode) \
-		inode && inode->i_mapping && \
-		unlikely(test_bit(AS_FLAGS_OPEN_REDIRECT, &inode->i_mapping->flags)) && \
-		susfs_is_current_proc_umounted_app()
+#define SUSFS_IS_INODE_OPEN_REDIRECT_WITHOUT_UID_CHECK(_inode) ({ \
+	struct inode *__sus_inode = (_inode); \
+	struct address_space *__sus_mapping = __sus_inode ? READ_ONCE(__sus_inode->i_mapping) : NULL; \
+	(__sus_mapping && unlikely(test_bit(AS_FLAGS_OPEN_REDIRECT, &__sus_mapping->flags))); \
+})
+
+#define SUSFS_IS_INODE_OPEN_REDIRECT(_inode) ({ \
+	struct inode *__sus_inode = (_inode); \
+	struct address_space *__sus_mapping = __sus_inode ? READ_ONCE(__sus_inode->i_mapping) : NULL; \
+	(__sus_mapping && unlikely(test_bit(AS_FLAGS_OPEN_REDIRECT, &__sus_mapping->flags)) && \
+	 susfs_is_current_proc_umounted_app()); \
+})
 #endif // #ifndef KSU_SUSFS_DEF_H

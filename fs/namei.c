@@ -1689,7 +1689,8 @@ static struct dentry *__lookup_hash(struct qstr *name,
 
 	dentry = lookup_dcache(name, base, flags, &need_lookup);
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
-	if (!need_lookup && dentry && !IS_ERR(dentry) && dentry->d_inode &&
+	if (!need_lookup && dentry && !IS_ERR(dentry) &&
+	    SUSFS_IS_INODE_SUS_PATH_FLAGGED(dentry->d_inode) &&
 	    susfs_is_inode_sus_path(dentry->d_inode)) {
 		bool is_fuse = dentry->d_inode->i_sb->s_magic == FUSE_SUPER_MAGIC;
 
@@ -1709,8 +1710,9 @@ retry:
 
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	dentry = lookup_real(base->d_inode, dentry, flags);
-	if (unlikely(dentry) && !IS_ERR(dentry) && dentry->d_inode &&
-	    !found_sus_path && susfs_is_inode_sus_path(dentry->d_inode)) {
+	if (unlikely(dentry) && !IS_ERR(dentry) && !found_sus_path &&
+	    SUSFS_IS_INODE_SUS_PATH_FLAGGED(dentry->d_inode) &&
+	    susfs_is_inode_sus_path(dentry->d_inode)) {
 		bool is_fuse = dentry->d_inode->i_sb->s_magic == FUSE_SUPER_MAGIC;
 
 		dput(dentry);
@@ -1756,11 +1758,12 @@ static int lookup_fast(struct nameidata *nd,
 		bool negative;
 		dentry = __d_lookup_rcu(parent, &nd->last, &seq);
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
-		if (is_nd_state_lookup_last_and_open_last && dentry && !IS_ERR(dentry) && dentry->d_inode &&
-			susfs_is_inode_sus_path(dentry->d_inode))
-		{
-			// no dput() here, __d_lookup_rcu() does not take the dentry->d_lockref.count
-			dentry = NULL;
+		if (is_nd_state_lookup_last_and_open_last && dentry && !IS_ERR(dentry)) {
+			struct inode *sus_inode = READ_ONCE(dentry->d_inode);
+
+			if (SUSFS_IS_INODE_SUS_PATH_FLAGGED(sus_inode) &&
+			    susfs_is_inode_sus_path(sus_inode))
+				dentry = NULL;
 		}
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 		if (!dentry)
@@ -1810,11 +1813,14 @@ unlazy:
 	} else {
 		dentry = __d_lookup(parent, &nd->last);
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
-		if (is_nd_state_lookup_last_and_open_last && dentry && !IS_ERR(dentry) && dentry->d_inode &&
-			susfs_is_inode_sus_path(dentry->d_inode))
-		{
-			dput(dentry);
-			dentry = NULL;
+		if (is_nd_state_lookup_last_and_open_last && dentry && !IS_ERR(dentry)) {
+			struct inode *sus_inode = READ_ONCE(dentry->d_inode);
+
+			if (SUSFS_IS_INODE_SUS_PATH_FLAGGED(sus_inode) &&
+			    susfs_is_inode_sus_path(sus_inode)) {
+				dput(dentry);
+				dentry = NULL;
+			}
 		}
 #endif // #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 	}
@@ -2208,11 +2214,10 @@ OK:
 
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
 		{
-			struct dentry *dentry = nd->path.dentry;
+			struct inode *sus_inode = nd->inode;
 
-			if (dentry->d_inode && susfs_is_inode_sus_path(dentry->d_inode)) {
-				// - No need to dput() here
-				// - return -ENOENT here since it is walking the sub path of sus path
+			if (SUSFS_IS_INODE_SUS_PATH_FLAGGED(sus_inode) &&
+			    susfs_is_inode_sus_path(sus_inode)) {
 				return -ENOENT;
 			}
 		}
@@ -3265,7 +3270,8 @@ static int lookup_open(struct nameidata *nd, struct path *path,
 		return PTR_ERR(dentry);
 
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
-	if (is_nd_state_open_last && !need_lookup && dentry->d_inode &&
+	if (is_nd_state_open_last && !need_lookup &&
+	    SUSFS_IS_INODE_SUS_PATH_FLAGGED(dentry->d_inode) &&
 	    susfs_is_inode_sus_path(dentry->d_inode)) {
 		bool is_fuse = dentry->d_inode->i_sb->s_magic == FUSE_SUPER_MAGIC;
 
@@ -3299,7 +3305,8 @@ retry:
 		if (IS_ERR(dentry))
 			return PTR_ERR(dentry);
 #ifdef CONFIG_KSU_SUSFS_SUS_PATH
-		if (is_nd_state_open_last && dentry->d_inode && !found_sus_path &&
+		if (is_nd_state_open_last && !found_sus_path &&
+		    SUSFS_IS_INODE_SUS_PATH_FLAGGED(dentry->d_inode) &&
 		    susfs_is_inode_sus_path(dentry->d_inode)) {
 			bool is_fuse = dentry->d_inode->i_sb->s_magic == FUSE_SUPER_MAGIC;
 

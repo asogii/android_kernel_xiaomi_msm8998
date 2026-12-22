@@ -830,7 +830,38 @@ static int symbol_valid(struct sym_entry *s)
 	}
 
 	if (ksu_susfs_symbol_hide) {
+		static const char * const ksu_susfs_real_prefixes[] = {
+			"susfs_",
+			"ksu_",
+			"__ksu_",
+			"kernelsu",
+			"__initcall__kmod_kernelsu",
+			"SUS_KSTAT_",
+			"SUS_TYPE_",
+			"SUS_AVD_",
+			"OPEN_REDIRECT_",
+			"LH_SUS_",
+			"__kcfi_typeid_ksu_",
+			"__kcfi_typeid_susfs_",
+			NULL
+		};
+		static const char * const ksu_susfs_extra_exact[] = {
+			"statfs_by_dentry_wrapper",
+			"calculate_f_flags_wrapper",
+			"m_free",
+			"add_mark_on_inode",
+			"watch_one_dir",
+			NULL
+		};
 		const char * const *p;
+
+		for (p = ksu_susfs_real_prefixes; *p; p++)
+			if (!strncmp(sym_name, *p, strlen(*p)))
+				return 0;
+
+		for (p = ksu_susfs_extra_exact; *p; p++)
+			if (!strcmp(sym_name, *p))
+				return 0;
 
 		for (p = ksu_susfs_prefixes; *p; p++)
 			if (!strcmp(sym_name, *p))
